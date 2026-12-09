@@ -1,4 +1,13 @@
-//! SigmaOS-dpkg-repack — dpkg-repack(1)-compatible repackager: installed package -> .deb archive
+//! SigmaOS-dpkg-repack — dpkg-repack(1)-compatible repackager.
+//!
+//! Rebuilds a `.deb` archive from an *installed* package: reads the
+//! package stanza from `var/lib/dpkg/status`, the file list from
+//! `var/lib/dpkg/info/<pkg>.list`, packs the payload as a `ustar` archive,
+//! adds a `control.tar` (control fields + `md5sums` when present), and
+//! wraps everything in a Debian `ar` archive.
+//!
+//! The dpkg root defaults to `/` and can be redirected with
+//! `SIGMAOS_DPKG_ROOT` (used by tests and containers).
 //!
 //! Part of the SigmaOS multi-repository component ecosystem. This crate
 //! declares its interface in `COMPONENT.toml` (`provides` / `depends_on`).
@@ -6,465 +15,372 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
 /// Errors raised by this component.
 #[derive(Debug, thiserror::Error)]
 pub enum ComponentError {
-    /// The requested operation is not supported by this component yet.
-    #[error("unsupported operation: {0}")]
-    Unsupported(&'static str),
-    /// A component with this name is already registered.
-    #[error("duplicate component: {0}")]
-    Duplicate(String),
-    /// A declared dependency is not present in the registry.
-    #[error("missing dependency '{dep}' required by '{component}'")]
-    MissingDependency {
-        /// The component that declared the dependency.
-        component: String,
-        /// The dependency name that could not be resolved.
-        dep: String,
-    },
-    /// The declared dependencies form a cycle and cannot be ordered.
-    #[error("dependency cycle detected involving '{0}'")]
-    DependencyCycle(String),
-    /// The named component is not registered.
-    #[error("unknown component: {0}")]
-    UnknownComponent(String),
+    /// I/O failure.
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// Package not installed / stanza missing.
+    #[error("package '{0}' is not installed (no stanza in dpkg status)")]
+    NotInstalled(String),
+    /// Missing `.list` file for an installed package.
+    #[error("missing info file for '{0}'")]
+    MissingInfo(String),
+    /// Archive member name too long for ustar.
+    #[error("path too long for ustar: {0}")]
+    NameTooLong(String),
+    /// Invalid usage.
+    #[error("{0}")]
+    Usage(String),
 }
 
-/// Result alias for component operations.
+/// Result alias.
 pub type ComponentResult<T> = Result<T, ComponentError>;
 
-/// The lifecycle contract every SigmaOS component fulfils.
-///
-/// Depending on this trait (rather than a concrete type) is what lets the hub
-/// and other components treat any component polymorphically — interface
-/// segregation + dependency inversion in one place.
-pub trait ComponentLifecycle {
-    /// Initialise the component. Returns `Ok(())` once ready.
-    fn init(&mut self) -> ComponentResult<()>;
-    /// Run the component's primary operation.
-    fn run(&self) -> ComponentResult<()>;
-    /// Release resources. Must be idempotent and safe to call when not ready.
-    fn shutdown(&mut self) -> ComponentResult<()>;
-    /// Whether the component has completed [`ComponentLifecycle::init`].
-    fn is_ready(&self) -> bool;
+/// dpkg database root (`/` normally, fixture dir in tests).
+#[derive(Debug, Clone)]
+pub struct DpkgRoot {
+    /// Filesystem prefix; dpkg paths are resolved under it.
+    pub root: PathBuf,
 }
 
-/// A handle to an initialised component instance.
-#[derive(Debug, Default, Clone)]
-pub struct Component {
-    initialised: bool,
-}
-
-impl Component {
-    /// Create a new, uninitialised component handle.
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl ComponentLifecycle for Component {
-    fn init(&mut self) -> ComponentResult<()> {
-        self.initialised = true;
-        Ok(())
-    }
-
-    fn run(&self) -> ComponentResult<()> {
-        if !self.initialised {
-            return Err(ComponentError::Unsupported("not initialised"));
+impl DpkgRoot {
+    /// Root from `SIGMAOS_DPKG_ROOT` or `/`.
+    pub fn from_env() -> Self {
+        Self {
+            root: std::env::var("SIGMAOS_DPKG_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("/")),
         }
-        Ok(())
     }
 
-    fn shutdown(&mut self) -> ComponentResult<()> {
-        self.initialised = false;
-        Ok(())
+    fn status_path(&self) -> PathBuf {
+        self.root.join("var/lib/dpkg/status")
     }
 
-    fn is_ready(&self) -> bool {
-        self.initialised
+    fn info_path(&self, pkg: &str, suffix: &str) -> PathBuf {
+        self.root.join(format!("var/lib/dpkg/info/{pkg}.{suffix}"))
     }
 }
 
-/// Owns a set of [`ComponentLifecycle`] implementations and drives them in
-/// dependency order.
-///
-/// The registry only ever sees trait objects (`Box<dyn ComponentLifecycle>`),
-/// so any component — including components from other repositories — can be
-/// composed without the registry knowing their concrete types (dependency
-/// inversion). `init_all` topologically sorts by declared dependencies and
-/// `shutdown_all` tears down in reverse order; both fail fast on missing
-/// dependencies or cycles rather than booting a half-wired system.
-#[derive(Default)]
-pub struct ComponentRegistry {
-    /// name -> component instance
-    components: std::collections::BTreeMap<String, Box<dyn ComponentLifecycle>>,
-    /// name -> names this component declared it depends on
-    dependencies: std::collections::BTreeMap<String, Vec<String>>,
-}
+/// A parsed `Package:` stanza from dpkg status (field -> value).
+pub type Stanza = Vec<(String, String)>;
 
-impl ComponentRegistry {
-    /// Create an empty registry.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Register `component` under `name`.
-    ///
-    /// `depends_on` lists the *names* of other components that must be
-    /// initialised first. Dependencies may be registered after this call —
-    /// ordering is resolved lazily by [`ComponentRegistry::init_all`].
-    pub fn register(
-        &mut self,
-        name: impl Into<String>,
-        depends_on: &[&str],
-        component: impl ComponentLifecycle + 'static,
-    ) -> ComponentResult<()> {
-        let name = name.into();
-        if self.components.contains_key(&name) {
-            return Err(ComponentError::Duplicate(name));
+/// Parse dpkg status text into stanzas (paragraphs separated by blank
+/// lines), returning `(package-name, fields)` pairs.
+pub fn parse_status(text: &str) -> Vec<(String, Stanza)> {
+    let mut out = Vec::new();
+    let mut fields: Stanza = Vec::new();
+    let mut cur_name = String::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            if !cur_name.is_empty() {
+                out.push((cur_name.clone(), std::mem::take(&mut fields)));
+                cur_name.clear();
+            }
+            continue;
         }
-        self.dependencies.insert(
-            name.clone(),
-            depends_on.iter().map(|d| (*d).to_string()).collect(),
+        if let Some((k, v)) = line.split_once(':') {
+            let k = k.trim().to_string();
+            let v = v.trim().to_string();
+            if k == "Package" {
+                cur_name = v.clone();
+            }
+            fields.push((k, v));
+        }
+    }
+    if !cur_name.is_empty() {
+        out.push((cur_name, fields));
+    }
+    out
+}
+
+/// Find the stanza for `pkg` in the dpkg status file.
+pub fn find_stanza(root: &DpkgRoot, pkg: &str) -> ComponentResult<Stanza> {
+    let text = fs::read_to_string(root.status_path())?;
+    for (name, stanza) in parse_status(&text) {
+        if name == pkg {
+            return Ok(stanza);
+        }
+    }
+    Err(ComponentError::NotInstalled(pkg.to_string()))
+}
+
+/// Read `<pkg>.list`: newline-separated paths relative to `/` (i.e.
+/// relative to the dpkg root). Comments/blank lines skipped.
+pub fn read_file_list(root: &DpkgRoot, pkg: &str) -> ComponentResult<Vec<String>> {
+    let p = root.info_path(pkg, "list");
+    if !p.exists() {
+        return Err(ComponentError::MissingInfo(pkg.to_string()));
+    }
+    let text = fs::read_to_string(&p)?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect())
+}
+
+/// Fields carried into the generated `control` file, in deb-control order.
+const CONTROL_FIELDS: &[&str] = &[
+    "Package",
+    "Source",
+    "Version",
+    "Architecture",
+    "Maintainer",
+    "Installed-Size",
+    "Depends",
+    "Pre-Depends",
+    "Recommends",
+    "Suggests",
+    "Enhances",
+    "Breaks",
+    "Conflicts",
+    "Replaces",
+    "Provides",
+    "Essential",
+    "Section",
+    "Priority",
+    "Homepage",
+    "Description",
+    "Multi-Arch",
+    "Built-Using",
+    "Changes",
+    "Original-Maintainer",
+    "Uploaders",
+];
+
+/// Render the `control` file content for a repacked package.
+pub fn render_control(stanza: &Stanza, pkg: &str) -> String {
+    let mut out = String::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for want in CONTROL_FIELDS {
+        for (k, v) in stanza {
+            if k == want {
+                out.push_str(&format!("{k}: {v}\n"));
+                seen.insert(k.clone());
+            }
+        }
+    }
+    // Any remaining fields not in the canonical order, preserving order.
+    for (k, v) in stanza {
+        if !seen.contains(k) && !CONTROL_FIELDS.contains(&k.as_str()) {
+            out.push_str(&format!("{k}: {v}\n"));
+        }
+    }
+    if !stanza.iter().any(|(k, _)| k == "Package") {
+        out = format!("Package: {pkg}\n{out}");
+    }
+    out
+}
+
+// ---------------------------------------------------------------- ustar --
+
+const TAR_BLOCK: usize = 512;
+
+fn octal(v: u64, width: usize) -> String {
+    format!("{:0width$o}", v, width = width - 1)
+}
+
+fn tar_header(
+    name: &str,
+    size: u64,
+    mtime: u64,
+    typeflag: u8,
+    mode: u32,
+    linkname: &str,
+) -> ComponentResult<[u8; TAR_BLOCK]> {
+    let mut h = [0u8; TAR_BLOCK];
+    let (prefix, base) = split_tar_name(name)?;
+    h[..base.len()].copy_from_slice(base.as_bytes());
+    let put = |h: &mut [u8; TAR_BLOCK], off: usize, s: &str, len: usize| {
+        let n = s.len().min(len);
+        h[off..off + n].copy_from_slice(&s.as_bytes()[..n]);
+    };
+    put(&mut h, 100, &octal(mode as u64, 8), 8);
+    put(&mut h, 108, "0000000", 8); // uid
+    put(&mut h, 116, "0000000", 8); // gid
+    put(&mut h, 124, &format!("{:011o}", size), 12);
+    put(&mut h, 136, &format!("{:011o}", mtime), 12);
+    // chksum filled later (spaces)
+    h[156..157].copy_from_slice(&[typeflag]);
+    put(&mut h, 157, linkname, 100);
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    put(&mut h, 265, "root", 32); // uname
+    put(&mut h, 297, "root", 32); // gname
+    put(&mut h, 329, "0000000", 8); // devmajor
+    put(&mut h, 337, "0000000", 8); // devminor
+    if !prefix.is_empty() {
+        put(&mut h, 345, &prefix, 155);
+    }
+    // checksum: sum of header bytes with chksum field as spaces
+    for b in &mut h[148..156] {
+        *b = b' ';
+    }
+    let sum: u64 = h.iter().map(|&b| b as u64).sum();
+    let chk = format!("{:06o}\0 ", sum);
+    h[148..156].copy_from_slice(chk.as_bytes());
+    Ok(h)
+}
+
+fn split_tar_name(name: &str) -> ComponentResult<(String, String)> {
+    if name.len() <= 100 {
+        return Ok((String::new(), name.to_string()));
+    }
+    // Split at a '/' so base <= 100 and prefix <= 155.
+    for (i, c) in name.char_indices().rev() {
+        if c == '/' && name.len() - i - 1 <= 100 && i <= 155 {
+            return Ok((name[..i].to_string(), name[i + 1..].to_string()));
+        }
+    }
+    Err(ComponentError::NameTooLong(name.to_string()))
+}
+
+/// A tar member: `(arcname, typeflag, mode, data, linkname)`.
+/// For symlinks (`b'2'`) `linkname` holds the target and `data` is empty;
+/// for directories (`b'5'`) `data` is empty.
+pub type TarMember = (String, u8, u32, Vec<u8>, String);
+
+/// Write a ustar archive.
+pub fn write_tar<W: Write>(mut w: W, members: &[TarMember]) -> ComponentResult<()> {
+    for (name, typeflag, mode, data, linkname) in members {
+        let size = if *typeflag == b'5' || *typeflag == b'2' {
+            0
+        } else {
+            data.len() as u64
+        };
+        let mtime = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let hdr = tar_header(name, size, mtime, *typeflag, *mode, linkname)?;
+        w.write_all(&hdr)?;
+        if size > 0 {
+            w.write_all(data)?;
+            let pad = (TAR_BLOCK - (data.len() % TAR_BLOCK)) % TAR_BLOCK;
+            w.write_all(&vec![0u8; pad])?;
+        }
+    }
+    w.write_all(&vec![0u8; TAR_BLOCK * 2])?; // end-of-archive
+    Ok(())
+}
+
+// ------------------------------------------------------------------ ar --
+
+/// Write a Debian `ar` archive with the given (name, data) members.
+/// Member names are stored BSD-style as `name/` padded to 16 bytes,
+/// matching what `dpkg-deb` emits.
+pub fn write_ar<W: Write>(mut w: W, members: &[(&str, &[u8])]) -> ComponentResult<()> {
+    w.write_all(b"!<arch>\n")?;
+    for (name, data) in members {
+        // ar member header: 16 name + 12 mtime + 6 uid + 6 gid + 8 mode
+        // + 10 size + 2 magic = 60 bytes.
+        let header = format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            format!("{name}/"),
+            "0",      // mtime
+            "0",      // uid
+            "0",      // gid
+            "100644", // mode
+            data.len(),
         );
-        self.components.insert(name, Box::new(component));
-        Ok(())
-    }
-
-    /// Borrow a registered component by name.
-    pub fn get(&self, name: &str) -> Option<&dyn ComponentLifecycle> {
-        self.components.get(name).map(|c| c.as_ref())
-    }
-
-    /// Number of registered components.
-    pub fn len(&self) -> usize {
-        self.components.len()
-    }
-
-    /// Whether the registry is empty.
-    pub fn is_empty(&self) -> bool {
-        self.components.is_empty()
-    }
-
-    /// Compute dependency-safe init order via DFS with cycle detection.
-    fn init_order(&self) -> ComponentResult<Vec<String>> {
-        let mut order = Vec::with_capacity(self.components.len());
-        let mut state: std::collections::BTreeMap<&str, u8> = std::collections::BTreeMap::new(); // 0=unvisited 1=in-stack 2=done
-
-        fn visit<'a>(
-            name: &'a str,
-            deps: &'a std::collections::BTreeMap<String, Vec<String>>,
-            state: &mut std::collections::BTreeMap<&'a str, u8>,
-            order: &mut Vec<String>,
-        ) -> ComponentResult<()> {
-            match state.get(name).copied().unwrap_or(0) {
-                2 => return Ok(()),
-                1 => return Err(ComponentError::DependencyCycle(name.to_string())),
-                _ => {}
-            }
-            state.insert(name, 1);
-            if let Some(list) = deps.get(name) {
-                for dep in list {
-                    if !deps.contains_key(dep) {
-                        return Err(ComponentError::MissingDependency {
-                            component: name.to_string(),
-                            dep: dep.clone(),
-                        });
-                    }
-                    visit(dep, deps, state, order)?;
-                }
-            }
-            state.insert(name, 2);
-            order.push(name.to_string());
-            Ok(())
-        }
-
-        for name in self.components.keys() {
-            visit(name, &self.dependencies, &mut state, &mut order)?;
-        }
-        Ok(order)
-    }
-
-    /// Initialise every component in dependency order.
-    ///
-    /// Fails fast: if any component fails to init, already-initialised
-    /// components are shut down (reverse order) before the error returns,
-    /// so the registry never reports a half-ready fleet.
-    pub fn init_all(&mut self) -> ComponentResult<()> {
-        let order = self.init_order()?;
-        let mut done = 0usize;
-        for name in &order {
-            if let Some(c) = self.components.get_mut(name) {
-                if let Err(e) = c.init() {
-                    // Roll back what we started, newest first.
-                    for prev in order[..done].iter().rev() {
-                        if let Some(p) = self.components.get_mut(prev) {
-                            let _ = p.shutdown();
-                        }
-                    }
-                    return Err(e);
-                }
-                done += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// Shut down every component in reverse dependency order.
-    ///
-    /// Individual shutdown failures are collected and reported as
-    /// [`ComponentError::Unsupported`]; shutdown is best-effort because a
-    /// component may already be partially torn down.
-    pub fn shutdown_all(&mut self) -> ComponentResult<()> {
-        let order = self.init_order()?;
-        let mut first_err = None;
-        for name in order.iter().rev() {
-            if let Some(c) = self.components.get_mut(name) {
-                if let Err(e) = c.shutdown() {
-                    if first_err.is_none() {
-                        first_err = Some(e);
-                    }
-                }
-            }
-        }
-        match first_err {
-            Some(e) => Err(e),
-            None => Ok(()),
+        debug_assert_eq!(header.len(), 60);
+        w.write_all(header.as_bytes())?;
+        w.write_all(data)?;
+        if data.len() % 2 == 1 {
+            w.write_all(b"\n")?;
         }
     }
+    Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// ------------------------------------------------------------- repack ----
 
-    // Arrange-Act-Assert
-    #[test]
-    fn init_marks_component_ready() {
-        // Arrange
-        let mut c = Component::new();
-        assert!(!c.is_ready());
-
-        // Act
-        c.init().unwrap();
-
-        // Assert
-        assert!(c.is_ready());
-    }
-
-    #[test]
-    fn run_requires_init() {
-        // Arrange
-        let c = Component::new();
-
-        // Act
-        let res = c.run();
-
-        // Assert
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn shutdown_resets_readiness() {
-        // Arrange
-        let mut c = Component::new();
-        c.init().unwrap();
-        assert!(c.is_ready());
-
-        // Act
-        c.shutdown().unwrap();
-
-        // Assert
-        assert!(!c.is_ready());
-        assert!(c.run().is_err());
-    }
-
-    // Polymorphism: any ComponentLifecycle can be driven through the trait.
-    #[test]
-    fn lifecycle_works_through_trait_object() {
-        // Arrange
-        let mut c: Box<dyn ComponentLifecycle> = Box::new(Component::new());
-
-        // Act + Assert
-        assert!(!c.is_ready());
-        c.init().unwrap();
-        assert!(c.is_ready());
-        c.run().unwrap();
-        c.shutdown().unwrap();
-        assert!(!c.is_ready());
-    }
-
-    // ── ComponentRegistry ────────────────────────────────────────────────────
-
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    /// Test double that records lifecycle calls into a shared log.
-    struct RecordingComponent {
-        log: Rc<RefCell<Vec<String>>>,
-        tag: &'static str,
-        fail_init: bool,
-    }
-
-    impl RecordingComponent {
-        fn new(tag: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Self {
-            Self {
-                log: log.clone(),
-                tag,
-                fail_init: false,
-            }
-        }
-        fn failing(tag: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Self {
-            Self {
-                log: log.clone(),
-                tag,
-                fail_init: true,
-            }
+/// Collect payload members for `pkg` from the dpkg file list.
+pub fn collect_payload(root: &DpkgRoot, pkg: &str) -> ComponentResult<Vec<TarMember>> {
+    let list = read_file_list(root, pkg)?;
+    let mut members = Vec::new();
+    for rel in &list {
+        let fs_path = root.root.join(rel.trim_start_matches('/'));
+        let md = match fs::symlink_metadata(&fs_path) {
+            Ok(m) => m,
+            Err(_) => continue, // vanished file: skip like dpkg-repack
+        };
+        let name = rel.trim_start_matches('/').to_string();
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            md.permissions().mode() & 0o7777
+        };
+        if md.is_dir() {
+            members.push((name, b'5', mode | 0o040000, Vec::new(), String::new()));
+        } else if md.file_type().is_symlink() {
+            let target = fs::read_link(&fs_path)?;
+            members.push((
+                name,
+                b'2',
+                0o120777,
+                Vec::new(),
+                target.to_string_lossy().into_owned(),
+            ));
+        } else if md.is_file() {
+            members.push((
+                name,
+                b'0',
+                0o100000 | mode,
+                fs::read(&fs_path)?,
+                String::new(),
+            ));
         }
     }
+    Ok(members)
+}
 
-    impl ComponentLifecycle for RecordingComponent {
-        fn init(&mut self) -> ComponentResult<()> {
-            self.log.borrow_mut().push(format!("init:{}", self.tag));
-            if self.fail_init {
-                return Err(ComponentError::Unsupported("forced init failure"));
-            }
-            Ok(())
-        }
-        fn run(&self) -> ComponentResult<()> {
-            Ok(())
-        }
-        fn shutdown(&mut self) -> ComponentResult<()> {
-            self.log.borrow_mut().push(format!("shutdown:{}", self.tag));
-            Ok(())
-        }
-        fn is_ready(&self) -> bool {
-            true
-        }
+/// Repack `pkg` into a `.deb` at `out_path`.
+pub fn repack(root: &DpkgRoot, pkg: &str, out_path: &Path) -> ComponentResult<()> {
+    let stanza = find_stanza(root, pkg)?;
+    let control_text = render_control(&stanza, pkg);
+    let payload = collect_payload(root, pkg)?;
+
+    // control.tar members: control (+ md5sums if present).
+    let mut control_members: Vec<TarMember> = vec![(
+        "./control".to_string(),
+        b'0',
+        0o100644,
+        control_text.into_bytes(),
+        String::new(),
+    )];
+    let md5_path = root.info_path(pkg, "md5sums");
+    if md5_path.exists() {
+        control_members.push((
+            "./md5sums".to_string(),
+            b'0',
+            0o100644,
+            fs::read(&md5_path)?,
+            String::new(),
+        ));
     }
 
-    #[test]
-    fn registry_inits_in_dependency_order() {
-        // Arrange — consumer registered BEFORE its dependency to prove
-        // ordering comes from declarations, not registration sequence.
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register(
-            "consumer",
-            &["provider"],
-            RecordingComponent::new("consumer", &log),
-        )
-        .unwrap();
-        reg.register("provider", &[], RecordingComponent::new("provider", &log))
-            .unwrap();
+    let mut control_tar = Vec::new();
+    write_tar(&mut control_tar, &control_members)?;
+    let mut data_tar = Vec::new();
+    write_tar(&mut data_tar, &payload)?;
 
-        // Act
-        reg.init_all().unwrap();
-
-        // Assert
-        assert_eq!(
-            *log.borrow(),
-            vec!["init:provider".to_string(), "init:consumer".to_string()]
-        );
-    }
-
-    #[test]
-    fn registry_shutdown_runs_in_reverse_order() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("a", &[], RecordingComponent::new("a", &log))
-            .unwrap();
-        reg.register("b", &["a"], RecordingComponent::new("b", &log))
-            .unwrap();
-        reg.init_all().unwrap();
-        log.borrow_mut().clear();
-
-        // Act
-        reg.shutdown_all().unwrap();
-
-        // Assert — b depends on a, so b shuts down first
-        assert_eq!(
-            *log.borrow(),
-            vec!["shutdown:b".to_string(), "shutdown:a".to_string()]
-        );
-    }
-
-    #[test]
-    fn registry_rejects_missing_dependency() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("app", &["ghost"], RecordingComponent::new("app", &log))
-            .unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::MissingDependency { .. })));
-    }
-
-    #[test]
-    fn registry_rejects_dependency_cycle() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("x", &["y"], RecordingComponent::new("x", &log))
-            .unwrap();
-        reg.register("y", &["x"], RecordingComponent::new("y", &log))
-            .unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::DependencyCycle(_))));
-    }
-
-    #[test]
-    fn registry_rejects_duplicate_names() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("dup", &[], RecordingComponent::new("dup", &log))
-            .unwrap();
-
-        // Act
-        let res = reg.register("dup", &[], RecordingComponent::new("dup2", &log));
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::Duplicate(_))));
-    }
-
-    #[test]
-    fn registry_rolls_back_partial_init_on_failure() {
-        // Arrange — provider inits fine, consumer fails: provider must be
-        // shut down so the fleet is not left half-ready.
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("provider", &[], RecordingComponent::new("provider", &log))
-            .unwrap();
-        reg.register(
-            "consumer",
-            &["provider"],
-            RecordingComponent::failing("consumer", &log),
-        )
-        .unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(res.is_err());
-        assert_eq!(
-            *log.borrow(),
-            vec![
-                "init:provider".to_string(),
-                "init:consumer".to_string(),
-                "shutdown:provider".to_string(),
-            ]
-        );
-    }
+    let mut deb = Vec::new();
+    write_ar(
+        &mut deb,
+        &[
+            ("debian-binary", b"2.0\n"),
+            ("control.tar", &control_tar),
+            ("data.tar", &data_tar),
+        ],
+    )?;
+    fs::write(out_path, &deb)?;
+    Ok(())
 }

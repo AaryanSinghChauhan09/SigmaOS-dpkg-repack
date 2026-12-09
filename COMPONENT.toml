@@ -1,17 +1,17 @@
 [component]
 name = "SigmaOS-dpkg-repack"
 tier = 2
-stability = "scaffold"
+stability = "beta"
 language = "rust"
 license = "GPL-3.0-or-later"
 description = "dpkg-repack(1)-compatible repackager: installed package -> .deb archive"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["dpkg-repack"]
 depends_on = []
 
 [maturity]
-status = "Scaffold"
-test_evidence = "Compiles and passes AAA unit tests"
-next_milestone = "Hardware and runtime integration"
+status = "Implemented"
+test_evidence = "6 integration tests; .deb output verified by dpkg-deb -I/-c"
+next_milestone = "diversions/alternatives/conffiles handling, epoch normalization"

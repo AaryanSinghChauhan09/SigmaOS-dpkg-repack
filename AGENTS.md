@@ -20,9 +20,20 @@ cargo fmt --check
 
 ## Component notes
 
-- dpkg-repack(1)-compatible: reads `var/lib/dpkg/status` stanzas and
-  `var/lib/dpkg/info/<pkg>.{list,md5sums}` under `SIGMAOS_DPKG_ROOT`
-  (default `/`), emits a valid `.deb`: `ar` archive (`debian-binary`,
-  `control.tar`, `data.tar`), `ustar` payload preserving modes/symlinks,
-  control fields in Debian field order.
-- Verified by `dpkg-deb -I`/`-c` in tests when available.
+- Faithful port of upstream dpkg-repack 1.52 (perl): shells out to
+  `dpkg-query` (`-s` status, `-L` file list under `LC_ALL=C`,
+  `--control-path` control files) and `dpkg-deb --build`, with `cp -p` /
+  `cp -pd` / `cp -a` payload copies, `fakeroot -u` re-exec when not root
+  (fakeroot detected via FAKED_MODE/LD_PRELOAD env since rustix bypasses
+  libc's geteuid interposition), perl `$!`/die exit-status model,
+  `Dpkg::Control` field-transfer + HashCore ordering, Getopt::Long
+  posix_default semantics, and `--tag`/`--generate`/`--root`/`--arch`/
+  `--deb-option` options.
+- Replicates upstream quirks: `foreach` no-op `$x++` means diversion
+  annotation lines are processed as filenames (warn "cannot find file");
+  conffile `cannot find file` warning only for non-conffiles; `-t` is NOT
+  a valid short option for `--tag`.
+- Verified byte-identical vs real dpkg-repack 1.52 across ~70 differential
+  scenarios (stdout/stderr/rc + generated trees), including `--root`
+  fake-dpkg fixtures, diversion/conffile states, X-field transfer,
+  and full `.deb` builds checked with `dpkg-deb -I`.

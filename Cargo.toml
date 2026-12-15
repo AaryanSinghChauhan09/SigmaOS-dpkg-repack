@@ -21,10 +21,8 @@ name = "dpkg-repack"
 path = "src/main.rs"
 
 [dependencies]
-thiserror = "1.0"
+rustix = { version = "1", features = ["fs", "process"] }
 
-[dev-dependencies]
-pretty_assertions = "1.4"
 
 [features]
 default = []

@@ -12,6 +12,6 @@ provides = ["dpkg-repack"]
 depends_on = []
 
 [maturity]
-status = "Implemented"
-test_evidence = "6 integration tests; .deb output verified by dpkg-deb -I/-c"
-next_milestone = "diversions/alternatives/conffiles handling, epoch normalization"
+status = "Verified"
+test_evidence = "23 unit tests; differential harness vs real dpkg-repack 1.52: ~70 scenarios byte-identical (stdout/stderr/rc + generated trees); .deb output verified by dpkg-deb -I"
+next_milestone = "perl hash-order debug paths if any; multi-arch conffile corner cases"

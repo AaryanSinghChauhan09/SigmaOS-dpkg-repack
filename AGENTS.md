@@ -37,3 +37,7 @@ cargo fmt --check
   scenarios (stdout/stderr/rc + generated trees), including `--root`
   fake-dpkg fixtures, diversion/conffile states, X-field transfer,
   and full `.deb` builds checked with `dpkg-deb -I`.
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-dpkg-repack-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.

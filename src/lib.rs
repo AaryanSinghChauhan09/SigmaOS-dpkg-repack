@@ -1,5 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #![forbid(unsafe_code)]
-//! dpkg-repack — faithful port of the reference perl tool (dpkg 1.52).
+//! dpkg-repack — SigmaOS package repackager.
 //!
 //! Rebuilds `.deb` packages from installed package data by shelling out to
 //! `dpkg-query`/`dpkg-deb` exactly like upstream: the status stanza comes

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
 //! dpkg-repack — SigmaOS dpkg-repack(1)-compatible repackager.
 
 use sigmaos_dpkg_repack_lib as dr;

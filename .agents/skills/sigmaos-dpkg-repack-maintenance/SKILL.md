@@ -1,6 +1,6 @@
 ---
 name: sigmaos-dpkg-repack-maintenance
-description: Maintain SigmaOS-dpkg-repack (system): dpkg-repack(1)-compatible repackager: installed package -> .deb archive
+description: "Maintain SigmaOS-dpkg-repack (system): dpkg-repack(1)-compatible repackager: installed package -> .deb archive"
 ---
 
 # SigmaOS-dpkg-repack Maintenance & Parity Skill

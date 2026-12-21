@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-dpkg-repack
 - **Description:** dpkg-repack(1)-compatible repackager: installed package -> .deb archive
-- **Implementation:** Rust crate — 2 source file(s), ~2125 LOC
+- **Implementation:** Rust — 3 source file(s), ~2185 LOC + 3 shell script(s), ~139 LOC
 - **Language:** rust · **Maturity:** Verified
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** docs(contributing): replace stub with fleet-standard guide (2026-12-21)
+- **Last commit:** docs(skill): fill maintenance status fields with verified parity state (2026-12-21)
 - **Working tree:** clean
 
 ## Connection status

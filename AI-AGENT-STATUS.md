@@ -11,13 +11,13 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust crate — 2 source file(s), ~2125 LOC
 - **Language:** rust · **Maturity:** Verified
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** docs(wiki): Debian-track readiness pointer for agents (2026-12-20)
+- **Last commit:** docs(wiki): replace templated Home.md descriptions with real component descriptions (2026-12-20)
 - **Working tree:** clean
 
 ## Connection status
 
 - **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg-repack.git
-- **Unpushed commits:** 3
+- **Unpushed commits:** 4
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** dpkg-repack

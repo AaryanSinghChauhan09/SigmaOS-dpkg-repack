@@ -23,3 +23,7 @@ signed publish via `SigmaOS-pkgs-deb`, HTTPS hosting via
 piuparts/autopkgtest verification — are tracked in `STATUS.md`
 "Debian-track readiness". Fleet release checklist: SigmaOS-meta
 `STATUS.md` "Debian-edition readiness".
+
+## Verification
+
+Verified byte-identical vs real dpkg-repack 1.52 across ~70 differential scenarios (stdout/stderr/rc + generated trees), including `--root` fake-dpkg fixtures, diversion/conffile states, X-field transfer, and full…

@@ -11,8 +11,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust — 3 source file(s), ~2185 LOC + 3 shell script(s), ~139 LOC
 - **Language:** rust · **Maturity:** Verified
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** docs(skill): fill maintenance status fields with verified parity state (2026-12-21)
-- **Working tree:** clean
+- **Last commit:** docs(wiki): record differential-verification status on Home page (2026-12-21)
+- **Working tree:** 1 uncommitted change(s)
 
 ## Connection status
 
@@ -22,6 +22,15 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** dpkg-repack
 - **Depends on:** —
+
+## What's next
+
+- **Declared maturity:** `Verified`
+- **Next milestone:** perl hash-order debug paths if any; multi-arch conffile corner cases
+- **Test evidence:** 23 unit tests; differential harness vs real dpkg-repack 1.52: ~70 scenarios byte-identical (stdout/stderr/rc + generated trees); .deb output verified by dpkg-deb -I; tests/build-deb.sh PASS
+- Declared next milestone: perl hash-order debug paths if any; multi-arch conffile corner cases
+- Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 ## AI agent rules for future development
 

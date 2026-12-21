@@ -19,18 +19,18 @@ Use this skill whenever modifying `SigmaOS-dpkg-repack` code, tests, manifests, 
 | **Category** | Package Management |
 | **Language** | rust |
 | **License** | GPL-3.0-or-later |
-| **Tier** | Not recorded |
+| **Tier** | Tier 2 |
 | **Provides** | "dpkg-repack" |
 | **Depends on** | None declared |
 
 ## 2. Current Status
 
-- **Working State:** Not recorded
-- **Maturity:** Not recorded
-- **Test Evidence:** Not recorded
-- **Next Milestone:** Not recorded
-- **CI Workflows:** Not recorded
-- **Git State:** Not recorded
+- **Working State:** Faithful port of dpkg-repack 1.52 (perl; shells out to dpkg-query/dpkg-deb)
+- **Maturity:** Production-ready for supported option surface
+- **Test Evidence:** 26 cargo tests + 113/114 differential scenarios byte-identical vs real dpkg-repack 1.52 (sole diff: intentional --version branding)
+- **Next Milestone:** Track upstream dpkg-repack changes; extend coverage if new options land
+- **CI Workflows:** .github/workflows/ci.yml
+- **Git State:** `main` @ 6628a1c clean, pushed
 
 ## 3. Rules & Guidelines
 

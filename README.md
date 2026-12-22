@@ -6,7 +6,7 @@ dpkg-repack(1)-compatible repackager: installed package -> .deb archive
 - **Engine:** dpkg-repack
 - **Tier:** 2
 - **Language:** Rust
-- **Provides:** component
+- **Provides:** `dpkg-repack`
 
 Part of the [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS)
 multi-repository component ecosystem.

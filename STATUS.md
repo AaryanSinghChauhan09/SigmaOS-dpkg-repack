@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  dpkg-repack
+- Provides:  `dpkg-repack`
 - Depends on:  
 - Interconnect hook: `tools-sigmaos.sh`
 

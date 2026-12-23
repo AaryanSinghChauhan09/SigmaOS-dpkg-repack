@@ -8,7 +8,7 @@ description = "dpkg-repack(1)-compatible repackager: installed package -> .deb a
 upstream = []
 
 [contract]
-provides = ["dpkg-repack"]
+provides = ["dpkg-repack", "sigmaos-dpkg-repack"]
 depends_on = []
 
 [maturity]

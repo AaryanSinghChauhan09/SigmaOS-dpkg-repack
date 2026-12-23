@@ -39,4 +39,10 @@ it cannot collide with the corresponding Debian package.
 `tests/build-deb.sh` verifies the package. Flags: `--debug`,
 `--output=DIR`, `--version=VER` (default `0.1.0-1` from `Cargo.toml`).
 
+## What's next
+
+- Declared next milestone: perl hash-order debug paths if any; multi-arch conffile corner cases
+- Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
+
 ## See Also

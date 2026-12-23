@@ -9,9 +9,9 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Component:** SigmaOS-dpkg-repack
 - **Description:** dpkg-repack(1)-compatible repackager: installed package -> .deb archive
 - **Implementation:** Rust — 3 source file(s), ~2185 LOC + 3 shell script(s), ~139 LOC
-- **Language:** rust · **Maturity:** Verified
+- **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3
-- **Last commit:** docs: sync README provides from component contract (2026-12-22)
+- **Last commit:** chore(manifest): sync contract fields, test evidence, language (2026-12-23)
 - **Working tree:** clean
 
 ## Connection status
@@ -20,16 +20,16 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
-- **Provides:** dpkg-repack
+- **Provides:** dpkg-repack, sigmaos-dpkg-repack
 - **Depends on:** —
 
 ## What's next
 
-- **Declared maturity:** `Verified`
+- **Declared maturity:** `Implemented`
 - **Next milestone:** perl hash-order debug paths if any; multi-arch conffile corner cases
 - **Test evidence:** 23 unit tests; differential harness vs real dpkg-repack 1.52: ~70 scenarios byte-identical (stdout/stderr/rc + generated trees); .deb output verified by dpkg-deb -I; tests/build-deb.sh PASS
 - Declared next milestone: perl hash-order debug paths if any; multi-arch conffile corner cases
-- Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 ## AI agent rules for future development

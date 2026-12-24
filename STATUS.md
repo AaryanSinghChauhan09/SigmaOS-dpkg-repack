@@ -55,11 +55,11 @@ GPL-3.0-or-later, SigmaOS identity, no upstream references, fail-fast, secure de
 
 ## What's next
 
-- **Declared maturity:** `Verified`
+- **Declared maturity:** `Implemented`
 - **Next milestone:** perl hash-order debug paths if any; multi-arch conffile corner cases
 - **Test evidence:** 23 unit tests; differential harness vs real dpkg-repack 1.52: ~70 scenarios byte-identical (stdout/stderr/rc + generated trees); .deb output verified by dpkg-deb -I; tests/build-deb.sh PASS
 - Declared next milestone: perl hash-order debug paths if any; multi-arch conffile corner cases
-- Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 <!-- sigmaos-whats-next:end -->

@@ -1,6 +1,6 @@
 ## SigmaOS-dpkg-repack
 
-- [Home](Home.md) — SigmaOS-dpkg-repack Wiki
+- [Home](Home.md)
 - [dpkg-repack_Wiki](dpkg-repack_Wiki.md) — SigmaOS-dpkg-repack Component Wiki
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-dpkg-repack — Regression Matrix
 - [SIGMAOS-DPKG-REPACK_Wiki](SIGMAOS-DPKG-REPACK_Wiki.md) — SigmaOS-SigmaOS-dpkg-repack Component Wiki
